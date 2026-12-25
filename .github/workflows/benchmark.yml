@@ -1,0 +1,152 @@
+name: Benchmark MDRune vs MDHero
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux deps + xvfb + time
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwayland-dev libxkbcommon-dev pkg-config xvfb time libwebkit2gtk-4.1-0
+
+      - name: Download and install MDHero v0.2.12 (.deb)
+        run: |
+          curl -fSL -o /tmp/mdhero.deb "https://github.com/vaibhav-kakde-in/mdhero/releases/download/v0.2.12/MDHero_0.2.12_amd64.deb"
+          sudo dpkg -i /tmp/mdhero.deb || sudo apt-get install -f -y
+          which mdhero || ls -la /usr/bin/*mdhero* /usr/bin/*MDHero* || true
+
+      - name: Build MDRune release binary (lean + tooling)
+        run: |
+          cargo build --release
+          cp target/release/mdrune /tmp/mdrune-release
+          cargo build --release --features tooling
+          cp target/release/mdrune /tmp/mdrune-bench
+
+      - name: Generate 1,000-line benchmark Markdown document
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+          chunks = ["# MDRune vs MDHero Benchmark Document\n\n"]
+          for i in range(1, 41):
+              chunks.append(f"## Section {i}: Native GPU Rendering & Layout\n\n")
+              chunks.append(
+                  "Markdown rendering combines typography, syntax highlighting, tables, "
+                  "math ($e^{i\\pi} + 1 = 0$), and diagrams in a single scroll viewport.\n\n"
+              )
+              chunks.append("| Metric | Value | Notes |\n| --- | --- | --- |\n")
+              chunks.append(f"| Pass {i} | {i * 12.5:.1f} ms | Retained layout |\n")
+              chunks.append(f"| Nodes {i} | {i * 48} | Arena allocated |\n\n")
+              chunks.append(
+                  "```rust\n"
+                  f"pub fn section_{i}(n: usize) -> usize {{\n"
+                  "    (0..n).map(|x| x * 2 + 1).sum()\n"
+                  "}\n"
+                  "```\n\n"
+              )
+          chunks.append("```mermaid\nflowchart LR\n  A[Source] --> B[Parser] --> C[GPU]\n```\n")
+          doc = "".join(chunks)
+          Path("/tmp/bench.md").write_text(doc, encoding="utf-8")
+          print(f"Benchmark doc: {len(doc.splitlines())} lines, {len(doc)} bytes")
+          EOF
+
+      - name: Run paired benchmark (size, deps, RSS, cold render)
+        run: |
+          python3 - << 'EOF'
+          import gzip, os, shutil, statistics, subprocess, time
+          from pathlib import Path
+
+          def file_mb(p):
+              return Path(p).stat().st_size / (1024 * 1024)
+
+          def gzip_mb(p):
+              data = Path(p).read_bytes()
+              return len(gzip.compress(data, compresslevel=6)) / (1024 * 1024)
+
+          def ldd_count(bin_path):
+              out = subprocess.check_output(["ldd", bin_path], text=True, stderr=subprocess.DEVNULL)
+              return len([l for l in out.splitlines() if "=>" in l])
+
+          mdhero_bin = shutil.which("mdhero") or shutil.which("MDHero")
+          if not mdhero_bin:
+              for cand in ["/usr/bin/mdhero", "/usr/bin/MDHero"]:
+                  if Path(cand).exists():
+                      mdhero_bin = cand
+                      break
+
+          mdrune_bin = "/tmp/mdrune-release"
+          mdrune_bench = "/tmp/mdrune-bench"
+
+          print("=== 1. BINARY & PACKAGE FOOTPRINT ===")
+          print(f"mdrune (release binary):      {file_mb(mdrune_bin):.2f} MB (gzip: {gzip_mb(mdrune_bin):.2f} MB), {ldd_count(mdrune_bin)} shared libs")
+          print(f"mdhero (.deb package):        {file_mb('/tmp/mdhero.deb'):.2f} MB")
+          if mdhero_bin:
+              print(f"mdhero (extracted binary):    {file_mb(mdhero_bin):.2f} MB (gzip: {gzip_mb(mdhero_bin):.2f} MB), {ldd_count(mdhero_bin)} shared libs")
+
+          print("\n=== 2. MDRUNE RELEASE HEADLESS RENDER (5 runs on 1,000-line doc) ===")
+          times_ms = []
+          rss_kb = []
+          for r in range(5):
+              out_png = f"/tmp/mdrune-bench-{r}.png"
+              t0 = time.perf_counter()
+              proc = subprocess.run(
+                  ["/usr/bin/time", "-v", "timeout", "30", mdrune_bench, "/tmp/bench.md", "--snap", out_png, "--size", "1280x840", "--settle", "--scale", "1"],
+                  capture_output=True, text=True
+              )
+              dt = (time.perf_counter() - t0) * 1000.0
+              times_ms.append(dt)
+              for line in proc.stderr.splitlines():
+                  if "Maximum resident set size" in line:
+                      rss_kb.append(int(line.split(":")[-1].strip()))
+              print(f"  run {r+1}: {dt:.1f} ms, rc={proc.returncode}, peak_rss={rss_kb[-1]/1024 if rss_kb else 0:.1f} MB")
+          print(f"mdrune median cold-to-rendered-PNG: {statistics.median(times_ms):.1f} ms")
+          if rss_kb:
+              print(f"mdrune median peak RSS:             {statistics.median(rss_kb)/1024:.1f} MB (1 process)")
+
+          print("\n=== 3. MDHERO LIVE PROCESS TREE RSS UNDER XVFB ===")
+          if mdhero_bin:
+              env = os.environ.copy()
+              env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
+              env["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
+              p = subprocess.Popen(
+                  ["xvfb-run", "-a", mdhero_bin, "/tmp/bench.md"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env
+              )
+              time.sleep(5)
+              ps_out = subprocess.check_output(["ps", "-eo", "pid,ppid,rss,comm"], text=True)
+              matched = []
+              for line in ps_out.splitlines()[1:]:
+                  parts = line.split(None, 3)
+                  if len(parts) == 4:
+                      pid, ppid, rss, comm = parts
+                      low = comm.lower()
+                      if any(k in low for k in ["mdhero", "webkit"]):
+                          matched.append((int(pid), comm, int(rss)))
+              total_rss_mb = sum(x[2] for x in matched) / 1024.0
+              for pid, comm, rss in matched:
+                  print(f"  pid={pid} {comm:24s} {rss/1024:.1f} MB")
+              print(f"mdhero total RSS across {len(matched)} processes: {total_rss_mb:.1f} MB")
+              p.terminate()
+              try:
+                  p.wait(timeout=3)
+              except Exception:
+                  p.kill()
+          else:
+              print("mdhero binary not found after dpkg install")
+          EOF

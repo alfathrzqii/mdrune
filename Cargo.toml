@@ -6,6 +6,10 @@ license = "MIT"
 description = "Native GPU-rendered Markdown viewer and lightweight editor rewritten with anomalyco/rune"
 readme = "README.md"
 
+[features]
+# Opt-in headless CLI (--snap, --tree, --trace) in release builds for benchmarking.
+tooling = ["rune/tooling"]
+
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409", default-features = false, features = ["syntax", "markdown", "mermaid", "math", "shell-layout", "code-editor"] }
