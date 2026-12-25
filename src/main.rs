@@ -13,6 +13,18 @@ use rune::{App, AppSpec, Chrome, Tx, Waker};
 use crate::io::IoHandle;
 use crate::state::AppState;
 
+fn init() -> AppState {
+    let startup_files: Vec<PathBuf> = std::env::args()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
+
+    let io = IoHandle::spawn();
+    AppState::new(io, startup_files)
+}
+
 fn setup(state: &mut AppState, wake: Waker) {
     state.math.set_waker(wake);
 }
@@ -24,13 +36,6 @@ fn poll(state: &mut AppState, _dt: f64, _tx: &mut Tx) -> bool {
 }
 
 fn main() {
-    let startup_files: Vec<PathBuf> = std::env::args()
-        .skip(1)
-        .filter(|arg| !arg.starts_with('-'))
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
-        .collect();
-
     let chrome = Chrome {
         full_size_content: true,
         traffic_lights: Some((16.0, 25.0)),
@@ -41,15 +46,7 @@ fn main() {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(shortcuts::on_key),
-        ..AppSpec::new(
-            "MDRune",
-            (1280.0, 840.0),
-            move || {
-                let io = IoHandle::spawn();
-                AppState::new(io, startup_files.clone())
-            },
-            ui::view,
-        )
+        ..AppSpec::new("MDRune", (1280.0, 840.0), init, ui::view)
     };
 
     App::new(spec).chrome(chrome).run();
