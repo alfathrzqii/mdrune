@@ -11,14 +11,13 @@ use std::path::PathBuf;
 use rune::{App, AppSpec, Chrome, Tx, Waker};
 
 use crate::io::IoHandle;
-use crate::state::AppState;
+use crate::state::{AppState, ThemeMode, ViewMode};
 
 fn init() -> AppState {
-    let startup_files: Vec<PathBuf> = std::env::args()
-        .skip(1)
-        .filter(|arg| !arg.starts_with('-'))
+    let startup_files: Vec<PathBuf> = rune::extra_args()
+        .into_iter()
         .map(PathBuf::from)
-        .filter(|p| p.exists())
+        .filter(|p| p.is_file())
         .collect();
 
     let io = IoHandle::spawn();
@@ -46,6 +45,28 @@ fn main() {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(shortcuts::on_key),
+        scenes: &[
+            ("light", |s: &mut AppState| {
+                s.theme = ThemeMode::Light;
+                s.zen_mode = false;
+                s.current_tab_mut().mode = ViewMode::Rendered;
+            }),
+            ("dark", |s: &mut AppState| {
+                s.theme = ThemeMode::Dark;
+                s.zen_mode = false;
+                s.current_tab_mut().mode = ViewMode::Rendered;
+            }),
+            ("edit", |s: &mut AppState| {
+                s.theme = ThemeMode::Dark;
+                s.zen_mode = false;
+                s.current_tab_mut().mode = ViewMode::Edit;
+            }),
+            ("zen", |s: &mut AppState| {
+                s.theme = ThemeMode::Light;
+                s.zen_mode = true;
+                s.current_tab_mut().mode = ViewMode::Rendered;
+            }),
+        ],
         ..AppSpec::new("MDRune", (1280.0, 840.0), init, ui::view)
     };
 
