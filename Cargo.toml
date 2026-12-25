@@ -1,0 +1,27 @@
+[package]
+name = "mdrune"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native GPU-rendered Markdown viewer and lightweight editor rewritten with anomalyco/rune"
+readme = "README.md"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409", default-features = false, features = ["syntax", "markdown", "mermaid", "math", "shell-layout", "code-editor"] }
+
+# Native OS integration & background I/O (never invoked on the UI frame loop)
+rfd = "0.15"
+notify = "8"
+ureq = "3"
+dirs = "6"
+arboard = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
