@@ -1,0 +1,34 @@
+{
+  "version": "0.1.0",
+  "description": "Native GPU-rendered Markdown viewer and lightweight editor built with anomalyco/rune",
+  "homepage": "https://github.com/alfathrzqii/mdrune",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/alfathrzqii/mdrune/releases/download/v0.1.0/mdrune-windows-x86_64.zip",
+      "bin": [
+        ["mdrune-windows-x86_64.exe", "mdrune"]
+      ]
+    },
+    "arm64": {
+      "url": "https://github.com/alfathrzqii/mdrune/releases/download/v0.1.0/mdrune-windows-arm64.zip",
+      "bin": [
+        ["mdrune-windows-arm64.exe", "mdrune"]
+      ]
+    }
+  },
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/alfathrzqii/mdrune/releases/download/v$version/mdrune-windows-x86_64.zip"
+      },
+      "arm64": {
+        "url": "https://github.com/alfathrzqii/mdrune/releases/download/v$version/mdrune-windows-arm64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}

@@ -48,6 +48,7 @@ pub fn on_key(state: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     if ev.is_command('f') && ev.mods.shift {
         state.zen_mode = !state.zen_mode;
+        state.persist_config();
         return true;
     }
     if ev.is_command('f') {

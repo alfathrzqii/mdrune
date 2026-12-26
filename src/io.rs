@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -193,6 +194,7 @@ fn run_worker(cmd_rx: Receiver<IoCommand>, ev_tx: Sender<IoEvent>) {
                 let out_path = std::env::temp_dir().join("mdrune-print.html");
                 match fs::write(&out_path, html) {
                     Ok(()) => {
+                        open_in_os_default(&out_path);
                         let _ = ev_tx.send(IoEvent::PrintHtmlExported(out_path));
                     }
                     Err(e) => {
@@ -201,6 +203,24 @@ fn run_worker(cmd_rx: Receiver<IoCommand>, ev_tx: Sender<IoEvent>) {
                 }
             }
         }
+    }
+}
+
+fn open_in_os_default(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Command::new("xdg-open").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn();
     }
 }
 
@@ -226,12 +246,19 @@ fn load_config() -> Option<PersistedConfig> {
 
 fn save_config(cfg: &PersistedConfig) -> std::io::Result<()> {
     if let Some(path) = config_path() {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(cfg).unwrap_or_default();
-        fs::write(path, json)?;
+        save_config_to_path(&path, cfg)?;
     }
+    Ok(())
+}
+
+fn save_config_to_path(path: &Path, cfg: &PersistedConfig) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(cfg).unwrap_or_default();
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -253,7 +280,7 @@ fn scan_markdown_dir(dir: &Path, limit: usize) -> Vec<FileEntry> {
             let mtime = entry
                 .metadata()
                 .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -271,6 +298,29 @@ fn is_markdown_ext(path: &Path) -> bool {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .as_deref(),
-        Some("md" | "markdown" | "mdx")
+        Some("md" | "markdown" | "mdx" | "mkd")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ThemeMode;
+
+    #[test]
+    fn atomic_config_save_and_load_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("mdrune-cfg-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let cfg = PersistedConfig {
+            theme: ThemeMode::Dark,
+            zen_mode: true,
+            ..PersistedConfig::default()
+        };
+        save_config_to_path(&path, &cfg).expect("atomic save");
+        assert!(!path.with_extension("json.tmp").exists());
+        let raw = fs::read_to_string(&path).expect("read back");
+        let parsed: PersistedConfig = serde_json::from_str(&raw).expect("parse");
+        assert_eq!(parsed, cfg);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

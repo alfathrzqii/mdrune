@@ -69,9 +69,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          New-Item -ItemType Directory -Force -Path release-assets, dist\win | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\mdrune.exe" "release-assets\mdrune-${{ matrix.label }}.exe"
-          Compress-Archive -Path "release-assets\mdrune-${{ matrix.label }}.exe" -DestinationPath "release-assets\mdrune-${{ matrix.label }}.zip" -Force
+          Copy-Item "target\${{ matrix.target }}\release\mdrune.exe" "dist\win\mdrune-${{ matrix.label }}.exe"
+          Copy-Item "packaging\windows\register-md-assoc.ps1" "dist\win\register-md-assoc.ps1"
+          Copy-Item "LICENSE" "dist\win\LICENSE"
+          Compress-Archive -Path "dist\win\*" -DestinationPath "release-assets\mdrune-${{ matrix.label }}.zip" -Force
 
       - name: Package Linux archive
         if: runner.os == 'Linux'
@@ -80,6 +83,10 @@ jobs:
           mkdir -p dist/mdrune-linux-x86_64 release-assets
           cp "target/${{ matrix.target }}/release/mdrune" dist/mdrune-linux-x86_64/mdrune
           chmod +x dist/mdrune-linux-x86_64/mdrune
+          cp packaging/linux/mdrune.desktop dist/mdrune-linux-x86_64/mdrune.desktop
+          cp packaging/linux/mdrune.svg dist/mdrune-linux-x86_64/mdrune.svg
+          cp packaging/linux/install.sh dist/mdrune-linux-x86_64/install.sh
+          chmod +x dist/mdrune-linux-x86_64/install.sh
           cp LICENSE dist/mdrune-linux-x86_64/LICENSE
           tar -czf release-assets/mdrune-linux-x86_64.tar.gz -C dist mdrune-linux-x86_64
 
@@ -88,7 +95,7 @@ jobs:
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$VERSION" == "main" ]]; then VERSION="0.1.0"; fi
+          if [[ "$VERSION" == "main" ]]; then VERSION="0.1.1"; fi
           APP="dist/MDRune.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" release-assets
           cp "target/${{ matrix.target }}/release/mdrune" "$APP/Contents/MacOS/mdrune"
@@ -110,6 +117,52 @@ jobs:
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>LSMinimumSystemVersion</key><string>12.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Markdown Document</string>
+                <key>CFBundleTypeRole</key><string>Editor</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                  <string>net.daringfireball.markdown</string>
+                  <string>public.plain-text</string>
+                </array>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  <string>md</string>
+                  <string>markdown</string>
+                  <string>mdx</string>
+                  <string>mkd</string>
+                </array>
+              </dict>
+            </array>
+            <key>UTImportedTypeDeclarations</key>
+            <array>
+              <dict>
+                <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+                <key>UTTypeDescription</key><string>Markdown Document</string>
+                <key>UTTypeConformsTo</key>
+                <array>
+                  <string>public.plain-text</string>
+                </array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                  <key>public.filename-extension</key>
+                  <array>
+                    <string>md</string>
+                    <string>markdown</string>
+                    <string>mdx</string>
+                    <string>mkd</string>
+                  </array>
+                  <key>public.mime-type</key>
+                  <array>
+                    <string>text/markdown</string>
+                    <string>text/x-markdown</string>
+                  </array>
+                </dict>
+              </dict>
+            </array>
           </dict>
           </plist>
           EOF

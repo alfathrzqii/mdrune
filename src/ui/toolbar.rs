@@ -113,7 +113,10 @@ pub fn build_toolbar(state: &AppState, k: &Kit) -> Toolbar {
             Button::new("Zen")
                 .control_size(ControlSize::Small)
                 .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut AppState| s.zen_mode = !s.zen_mode)
+                .on_press(|s: &mut AppState| {
+                    s.zen_mode = !s.zen_mode;
+                    s.persist_config();
+                })
                 .build(k)
                 .key("tb-zen"),
         );

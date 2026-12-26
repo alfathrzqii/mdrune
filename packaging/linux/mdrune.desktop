@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=MDRune
+GenericName=Markdown Viewer and Editor
+Comment=Native GPU-rendered Markdown viewer and lightweight editor
+Exec=mdrune %F
+Icon=mdrune
+Terminal=false
+Categories=Office;Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;text/plain;
+StartupNotify=true
+StartupWMClass=mdrune
+Keywords=markdown;md;viewer;editor;notes;

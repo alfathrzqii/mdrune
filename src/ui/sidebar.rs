@@ -18,14 +18,20 @@ pub fn build_sidebar(state: &AppState, k: &Kit) -> El {
             "sb-outline",
             "Outline",
             state.sidebar_section == SidebarSectionTab::Outline,
-            |s| s.sidebar_section = SidebarSectionTab::Outline,
+            |s| {
+                s.sidebar_section = SidebarSectionTab::Outline;
+                s.persist_config();
+            },
         ))
         .child(tab_btn(
             k,
             "sb-files",
             "Files",
             state.sidebar_section == SidebarSectionTab::Files,
-            |s| s.sidebar_section = SidebarSectionTab::Files,
+            |s| {
+                s.sidebar_section = SidebarSectionTab::Files;
+                s.persist_config();
+            },
         ))
         .child(tab_btn(
             k,
@@ -34,6 +40,7 @@ pub fn build_sidebar(state: &AppState, k: &Kit) -> El {
             state.sidebar_section == SidebarSectionTab::Plans,
             |s| {
                 s.sidebar_section = SidebarSectionTab::Plans;
+                s.persist_config();
                 s.io.send(IoCommand::ScanClaudePlans);
             },
         ));

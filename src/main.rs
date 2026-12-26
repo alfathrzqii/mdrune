@@ -14,14 +14,19 @@ use crate::io::IoHandle;
 use crate::state::{AppState, ThemeMode, ViewMode};
 
 fn init() -> AppState {
-    let startup_files: Vec<PathBuf> = rune::extra_args()
-        .into_iter()
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .collect();
+    let mut startup_files = Vec::new();
+    let mut startup_dirs = Vec::new();
+    for arg in rune::extra_args() {
+        let p = PathBuf::from(arg);
+        if p.is_file() {
+            startup_files.push(p);
+        } else if p.is_dir() {
+            startup_dirs.push(p);
+        }
+    }
 
     let io = IoHandle::spawn();
-    AppState::new(io, startup_files)
+    AppState::new(io, startup_files, startup_dirs)
 }
 
 fn setup(state: &mut AppState, wake: Waker) {
@@ -47,21 +52,25 @@ fn main() {
         on_key: Some(shortcuts::on_key),
         scenes: &[
             ("light", |s: &mut AppState| {
+                s.scene_override = true;
                 s.theme = ThemeMode::Light;
                 s.zen_mode = false;
                 s.current_tab_mut().mode = ViewMode::Rendered;
             }),
             ("dark", |s: &mut AppState| {
+                s.scene_override = true;
                 s.theme = ThemeMode::Dark;
                 s.zen_mode = false;
                 s.current_tab_mut().mode = ViewMode::Rendered;
             }),
             ("edit", |s: &mut AppState| {
+                s.scene_override = true;
                 s.theme = ThemeMode::Dark;
                 s.zen_mode = false;
                 s.current_tab_mut().mode = ViewMode::Edit;
             }),
             ("zen", |s: &mut AppState| {
+                s.scene_override = true;
                 s.theme = ThemeMode::Light;
                 s.zen_mode = true;
                 s.current_tab_mut().mode = ViewMode::Rendered;

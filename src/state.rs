@@ -20,8 +20,9 @@ pub enum ViewMode {
     Raw,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
+    #[default]
     Light,
     Dark,
 }
@@ -39,14 +40,16 @@ impl ThemeMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SidebarSectionTab {
+    #[default]
     Outline,
     Files,
     Plans,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReaderSettings {
     pub max_width: f32,
     pub zoom: f32,
@@ -202,12 +205,23 @@ impl FindState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+fn default_sidebar_width() -> f32 {
+    264.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PersistedConfig {
     pub theme: ThemeMode,
     pub reader: ReaderSettings,
     pub recent_files: Vec<PathBuf>,
     pub pinned_folders: Vec<PathBuf>,
+    pub sidebar_section: SidebarSectionTab,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: f32,
+    pub zen_mode: bool,
+    pub open_files: Vec<PathBuf>,
+    pub active_file: Option<PathBuf>,
 }
 
 impl Default for PersistedConfig {
@@ -217,6 +231,11 @@ impl Default for PersistedConfig {
             reader: ReaderSettings::default(),
             recent_files: Vec::new(),
             pinned_folders: Vec::new(),
+            sidebar_section: SidebarSectionTab::Outline,
+            sidebar_width: default_sidebar_width(),
+            zen_mode: false,
+            open_files: Vec::new(),
+            active_file: None,
         }
     }
 }
@@ -235,6 +254,9 @@ pub struct AppState {
     pub theme: ThemeMode,
     pub reader: ReaderSettings,
     pub zen_mode: bool,
+    pub scene_override: bool,
+    pub has_startup_files: bool,
+    pub pending_active_file: Option<PathBuf>,
 
     pub sidebar: PaneState,
     pub sidebar_section: SidebarSectionTab,
@@ -255,16 +277,30 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(io: crate::io::IoHandle, startup_files: Vec<PathBuf>) -> Self {
-        let state = Self {
+    pub fn new(
+        io: crate::io::IoHandle,
+        startup_files: Vec<PathBuf>,
+        startup_dirs: Vec<PathBuf>,
+    ) -> Self {
+        let has_startup_files = !startup_files.is_empty();
+        let initial_section = if !startup_dirs.is_empty() {
+            SidebarSectionTab::Files
+        } else {
+            SidebarSectionTab::Outline
+        };
+
+        let mut state = Self {
             tabs: vec![Tab::welcome(1)],
             active_tab: 0,
             next_tab_id: 2,
             theme: ThemeMode::Light,
             reader: ReaderSettings::default(),
             zen_mode: false,
-            sidebar: PaneState::new(264.0).range(180.0, 480.0),
-            sidebar_section: SidebarSectionTab::Outline,
+            scene_override: false,
+            has_startup_files,
+            pending_active_file: None,
+            sidebar: PaneState::new(default_sidebar_width()).range(180.0, 480.0),
+            sidebar_section: initial_section,
             url_dialog_open: false,
             url_edit: TextEdit::new(""),
             find: FindState::default(),
@@ -280,6 +316,12 @@ impl AppState {
 
         state.io.send(crate::io::IoCommand::LoadConfig);
         state.io.send(crate::io::IoCommand::ScanClaudePlans);
+        for dir in startup_dirs {
+            if !state.pinned_folders.contains(&dir) {
+                state.pinned_folders.push(dir.clone());
+            }
+            state.io.send(crate::io::IoCommand::ScanPinnedFolder(dir));
+        }
         for path in startup_files {
             state.io.send(crate::io::IoCommand::OpenFile(path));
         }
@@ -336,12 +378,14 @@ impl AppState {
             let id = self.alloc_tab_id();
             self.tabs[0] = Tab::welcome(id);
             self.active_tab = 0;
+            self.persist_config();
             return;
         }
         self.tabs.remove(index);
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
         }
+        self.persist_config();
     }
 
     pub fn switch_tab(&mut self, index: usize) {
@@ -351,6 +395,7 @@ impl AppState {
                 let text = self.current_tab().content().to_string();
                 self.find.recompute(&text);
             }
+            self.persist_config();
         }
     }
 
@@ -426,14 +471,37 @@ impl AppState {
         tab.active_heading_idx = (tab.active_heading_idx as isize + delta).clamp(0, len - 1) as usize;
     }
 
-    pub fn persist_config(&self) {
-        let cfg = PersistedConfig {
+    pub fn snapshot_config(&self) -> PersistedConfig {
+        let open_files: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .filter_map(|t| match &t.source {
+                TabSource::LocalFile(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        let active_file = match &self.current_tab().source {
+            TabSource::LocalFile(p) => Some(p.clone()),
+            _ => None,
+        };
+        PersistedConfig {
             theme: self.theme,
             reader: self.reader.clone(),
             recent_files: self.recent_files.clone(),
             pinned_folders: self.pinned_folders.clone(),
-        };
-        self.io.send(crate::io::IoCommand::SaveConfig(cfg));
+            sidebar_section: self.sidebar_section,
+            sidebar_width: default_sidebar_width(),
+            zen_mode: self.zen_mode,
+            open_files,
+            active_file,
+        }
+    }
+
+    pub fn persist_config(&self) {
+        if self.scene_override {
+            return;
+        }
+        self.io.send(crate::io::IoCommand::SaveConfig(self.snapshot_config()));
     }
 
     pub fn poll_io(&mut self) -> bool {
@@ -442,12 +510,28 @@ impl AppState {
             changed = true;
             match ev {
                 crate::io::IoEvent::ConfigLoaded(cfg) => {
-                    self.theme = cfg.theme;
+                    if !self.scene_override {
+                        self.theme = cfg.theme;
+                        self.zen_mode = cfg.zen_mode;
+                        self.sidebar_section = cfg.sidebar_section;
+                    }
                     self.reader = cfg.reader;
+                    self.sidebar =
+                        PaneState::new(cfg.sidebar_width.clamp(180.0, 480.0)).range(180.0, 480.0);
                     self.recent_files = cfg.recent_files;
-                    self.pinned_folders = cfg.pinned_folders;
-                    for folder in self.pinned_folders.clone() {
+                    for folder in cfg.pinned_folders {
+                        if !self.pinned_folders.contains(&folder) {
+                            self.pinned_folders.push(folder.clone());
+                        }
                         self.io.send(crate::io::IoCommand::ScanPinnedFolder(folder));
+                    }
+                    if !self.has_startup_files && !self.scene_override && !cfg.open_files.is_empty() {
+                        self.pending_active_file = cfg.active_file;
+                        for path in cfg.open_files {
+                            if path.is_file() {
+                                self.io.send(crate::io::IoCommand::OpenFile(path));
+                            }
+                        }
                     }
                 }
                 crate::io::IoEvent::FileOpened { path, content } => {
@@ -457,6 +541,14 @@ impl AppState {
                         .unwrap_or_else(|| "Untitled.md".into());
                     self.push_recent(path.clone());
                     self.open_tab(title, TabSource::LocalFile(path.clone()), content);
+                    if let Some(ref target) = self.pending_active_file {
+                        if let Some(pos) = self.tabs.iter().position(
+                            |t| matches!(&t.source, TabSource::LocalFile(p) if p == target),
+                        ) {
+                            self.active_tab = pos;
+                            self.pending_active_file = None;
+                        }
+                    }
                     self.io.send(crate::io::IoCommand::WatchFile(path));
                     self.persist_config();
                 }
@@ -499,7 +591,7 @@ impl AppState {
                     self.io.send(crate::io::IoCommand::ScanPinnedFolder(folder));
                 }
                 crate::io::IoEvent::PrintHtmlExported(path) => {
-                    self.status_message = Some(format!("Print HTML ready: {}", path.display()));
+                    self.status_message = Some(format!("Opened print preview: {}", path.display()));
                 }
                 crate::io::IoEvent::Error(msg) => {
                     self.status_message = Some(msg);
@@ -551,3 +643,48 @@ flowchart LR
   R --> GPU[Native GPU Frame]
 ```
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persisted_config_upgrades_legacy_v010_json() {
+        let legacy = r#"{
+            "theme": "Dark",
+            "reader": { "max_width": 820.0, "zoom": 1.2 },
+            "recent_files": ["/tmp/a.md"],
+            "pinned_folders": ["/tmp/docs"]
+        }"#;
+        let cfg: PersistedConfig = serde_json::from_str(legacy).expect("legacy config parses");
+        assert_eq!(cfg.theme, ThemeMode::Dark);
+        assert_eq!(cfg.reader.max_width, 820.0);
+        assert_eq!(cfg.reader.zoom, 1.2);
+        assert_eq!(cfg.sidebar_section, SidebarSectionTab::Outline);
+        assert_eq!(cfg.sidebar_width, 264.0);
+        assert!(!cfg.zen_mode);
+        assert!(cfg.open_files.is_empty());
+        assert!(cfg.active_file.is_none());
+    }
+
+    #[test]
+    fn persisted_config_roundtrips_session_fields() {
+        let cfg = PersistedConfig {
+            theme: ThemeMode::Dark,
+            reader: ReaderSettings {
+                max_width: 720.0,
+                zoom: 1.1,
+            },
+            recent_files: vec![PathBuf::from("/tmp/notes.md")],
+            pinned_folders: vec![PathBuf::from("/tmp/wiki")],
+            sidebar_section: SidebarSectionTab::Files,
+            sidebar_width: 310.0,
+            zen_mode: true,
+            open_files: vec![PathBuf::from("/tmp/a.md"), PathBuf::from("/tmp/b.md")],
+            active_file: Some(PathBuf::from("/tmp/b.md")),
+        };
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let back: PersistedConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, cfg);
+    }
+}
