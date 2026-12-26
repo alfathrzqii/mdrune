@@ -60,7 +60,7 @@ jobs:
 
       - name: Run unit tests
         if: ${{ matrix.run_tests }}
-        run: cargo test --lib
+        run: cargo test
 
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
