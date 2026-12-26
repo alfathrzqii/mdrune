@@ -1,6 +1,7 @@
 /target
 Cargo.lock
 *.png
+!docs/*.png
 *.trace
 .DS_Store
 Thumbs.db
