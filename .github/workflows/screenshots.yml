@@ -39,10 +39,10 @@ jobs:
         run: |
           mkdir -p docs
           BIN="./target/debug/mdrune"
-          timeout 60 "$BIN" --snap docs/preview-light.png --scene light --size 1280x840 --at 1 --realtime --scale 2
-          timeout 60 "$BIN" --snap docs/preview-dark.png --scene dark --size 1280x840 --at 1 --realtime --scale 2
+          timeout 60 "$BIN" --snap docs/preview-light.png --scene light --size 1280x840 --at 2 --realtime --scale 2
+          timeout 60 "$BIN" --snap docs/preview-dark.png --scene dark --size 1280x840 --at 2 --realtime --scale 2
           timeout 60 "$BIN" --snap docs/preview-edit.png --scene edit --size 1280x840 --settle --scale 2
-          timeout 60 "$BIN" --snap docs/preview-zen.png --scene zen --size 1280x840 --at 1 --realtime --scale 2
+          timeout 60 "$BIN" --snap docs/preview-zen.png --scene zen --size 1280x840 --at 2 --realtime --scale 2
           ls -lh docs/preview-*.png
 
       - name: Upload screenshot artifacts
