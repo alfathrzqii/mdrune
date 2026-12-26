@@ -1,44 +1,159 @@
-name: Build & Release MDRune
+name: Release MDRune
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - label: windows-x86_64
+            os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin: mdrune.exe
-            artifact: mdrune-windows-x64.exe
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bin: mdrune
-            artifact: mdrune-macos-arm64
-          - os: ubuntu-latest
+            run_tests: true
+          - label: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            run_tests: true
+          - label: linux-x86_64
+            os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin: mdrune
-            artifact: mdrune-linux-x64
+            run_tests: true
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            run_tests: true
+          - label: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            run_tests: false
 
-    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.label }}
+
       - name: Install Linux graphics and dialog deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwayland-dev libxkbcommon-dev pkg-config
+
+      - name: Run unit tests
+        if: ${{ matrix.run_tests }}
+        run: cargo test --lib
+
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
-      - name: Upload artifact
+
+      - name: Package Windows release files
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\mdrune.exe" "release-assets\mdrune-${{ matrix.label }}.exe"
+          Compress-Archive -Path "release-assets\mdrune-${{ matrix.label }}.exe" -DestinationPath "release-assets\mdrune-${{ matrix.label }}.zip" -Force
+
+      - name: Package Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist/mdrune-linux-x86_64 release-assets
+          cp "target/${{ matrix.target }}/release/mdrune" dist/mdrune-linux-x86_64/mdrune
+          chmod +x dist/mdrune-linux-x86_64/mdrune
+          cp LICENSE dist/mdrune-linux-x86_64/LICENSE
+          tar -czf release-assets/mdrune-linux-x86_64.tar.gz -C dist mdrune-linux-x86_64
+
+      - name: Package macOS .app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$VERSION" == "main" ]]; then VERSION="0.1.0"; fi
+          APP="dist/MDRune.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" release-assets
+          cp "target/${{ matrix.target }}/release/mdrune" "$APP/Contents/MacOS/mdrune"
+          chmod +x "$APP/Contents/MacOS/mdrune"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>MDRune</string>
+            <key>CFBundleExecutable</key><string>mdrune</string>
+            <key>CFBundleIdentifier</key><string>dev.alfathrzqii.mdrune</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>MDRune</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/mdrune-${{ matrix.label }}.zip"
+
+      - name: Upload platform release assets
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: target/${{ matrix.target }}/release/${{ matrix.bin }}
+          name: release-${{ matrix.label }}
+          path: release-assets/*
+          retention-days: 1
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download all platform release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-all
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          cd release-all
+          sha256sum mdrune-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance (public repositories)
+        if: ${{ github.event.repository.private == false }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-all/mdrune-*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            release-all/mdrune-*
+            release-all/SHA256SUMS.txt
